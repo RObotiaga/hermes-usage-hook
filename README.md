@@ -19,6 +19,12 @@ conversation came from (Telegram → that chat, Discord → that channel) — no
 tokens and no per-platform code. A failed usage fetch never breaks the reply;
 the footer is simply skipped.
 
+Footer usage snapshots are cached in memory for 60 seconds per model, so normal
+replies do not make a provider usage request every time. If a refresh fails, the
+last successful snapshot can be reused for up to 10 minutes, and failed refreshes
+back off for 60 seconds before trying the provider again. Codex auto-reset safety
+checks bypass this footer cache and continue to use live usage reads.
+
 ## Supported providers
 
 The provider is detected from the reply's `model` name (case-insensitive), and

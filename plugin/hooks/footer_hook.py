@@ -17,6 +17,11 @@ Registers exactly two synchronous hooks plus one in-session slash command:
 Both hook handlers are synchronous on purpose: Hermes consumes hook return
 values directly and does not await coroutine results.
 
+Footer usage snapshots are cached briefly so normal replies do not make one
+provider usage request per message. Auto reset remains intentionally uncached:
+its pre-consume and post-consume verification reads stay live, and a successful
+reset immediately replaces the cached footer snapshot.
+
 Auto reset is optional and disabled by default. The preflight hook performs no
 network work while disabled; when enabled, the footer passes its already-fetched
 usage to the coordinator, renders refreshed usage after a reset, and appends one
@@ -35,6 +40,7 @@ import unicodedata
 from .. import autoreset_audit
 from ..autoreset import AutoResetStateStore, maybe_autoreset
 from ..usage import format_summary, get_usage_for_model
+from ..usage_cache import UsageCache
 
 # Coordinator statuses that do no filesystem work and never persist a notice, so
 # the footer can skip the locked notice-store reads entirely for these.
@@ -52,6 +58,7 @@ _SILENCE_MARKERS = frozenset({"[SILENT]", "SILENT", "NO_REPLY", "NO REPLY"})
 _SILENCE_MARKER_MAX_LENGTH = 64
 
 logger = logging.getLogger(__name__)
+_usage_cache = UsageCache()
 
 
 def _canonical_silence_marker(text: str) -> str:
@@ -219,13 +226,19 @@ def _pop_notice(session_id: str) -> str | None:
         return None
 
 
+def _usage_cache_key(model: object) -> str:
+    """Return a stable cache key for the reply model."""
+    return model.casefold() if isinstance(model, str) else ""
+
+
 def append_usage_footer(response_text: str, **kwargs) -> str | None:
     """Append usage, preserve silence markers, or return None for no change.
 
     Detects the provider from the current reply's ``model`` and fetches that
-    provider's usage, rendering its ``5h`` and ``weekly`` windows. Intentional
-    silence markers are returned unchanged to stop subsequent transform hooks;
-    an unrecognized model or fetch failure returns None.
+    provider's usage, rendering its ``5h`` and ``weekly`` windows. Footer reads
+    use a short in-memory cache; auto-reset verification remains live.
+    Intentional silence markers are returned unchanged to stop subsequent
+    transform hooks; an unrecognized model or fetch failure returns None.
     """
     if not response_text:
         return None
@@ -237,7 +250,8 @@ def append_usage_footer(response_text: str, **kwargs) -> str | None:
     try:
         model = kwargs.get("model")
         session_id = kwargs.get("session_id") or ""
-        usage = get_usage_for_model(model)
+        cache_key = _usage_cache_key(model)
+        usage = _usage_cache.get(cache_key, lambda: get_usage_for_model(model))
         if usage is None:
             return None
         notice = None
@@ -249,6 +263,7 @@ def append_usage_footer(response_text: str, **kwargs) -> str | None:
             )
             if reset_result.after_usage is not None:
                 usage = reset_result.after_usage
+                _usage_cache.put(cache_key, usage)
             # Skip the locked notice-store reads when auto reset never ran: these
             # states persist no notice, so polling would only add filesystem I/O
             # to every reply for deployments that never enabled the feature.

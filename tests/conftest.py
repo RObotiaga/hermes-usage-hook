@@ -19,6 +19,21 @@ if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
 
+@pytest.fixture(autouse=True)
+def isolate_footer_usage_cache():
+    """Keep the module-level footer cache from leaking across test cases."""
+
+    def _clear_if_loaded():
+        module = sys.modules.get("plugin.hooks.footer_hook")
+        cache = getattr(module, "_usage_cache", None) if module is not None else None
+        if cache is not None:
+            cache.clear()
+
+    _clear_if_loaded()
+    yield
+    _clear_if_loaded()
+
+
 @pytest.fixture
 def fake_hermes_constants(monkeypatch):
     """Install a fake ``hermes_constants`` module for the profile-safe branch.
