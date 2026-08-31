@@ -25,6 +25,35 @@ last successful snapshot can be reused for up to 10 minutes, and failed refreshe
 back off for 60 seconds before trying the provider again. Codex auto-reset safety
 checks bypass this footer cache and continue to use live usage reads.
 
+## Languages
+
+English remains the default for backward compatibility. User-facing footer,
+`/usagehook history`, and auto-reset notice text can be localized with the
+plugin setting:
+
+```bash
+hermes config set plugins.entries.hermes-usage-hook.language ru
+```
+
+Supported language identifiers are `en`, `ru`, `de`, `es`, `fr`, `pt-BR`,
+`zh-CN`, `zh-TW`, `ja`, and `ko`. Locale-shaped values such as `ru_RU.UTF-8`
+and `ru-RU` are normalized automatically. Set the value to `auto` to read
+`LC_ALL`, `LC_MESSAGES`, then `LANG` from the Hermes process environment.
+Unknown values safely fall back to English.
+
+`HERMES_USAGE_HOOK_LANGUAGE` overrides the plugin setting, for example:
+
+```bash
+HERMES_USAGE_HOOK_LANGUAGE=ru hermes gateway
+```
+
+Russian output looks like:
+
+```
+Codex 5 ч | использовано 42%, осталось 58% (сброс через 2ч17м) | план pro
+Codex неделя | использовано 10%, осталось 90% (сброс через 6д4ч)
+```
+
 ## Supported providers
 
 The provider is detected from the reply's `model` name (case-insensitive), and

@@ -2,7 +2,8 @@
 
 Detects the provider from the reply's ``model`` (Codex or MiniMax) and appends
 that provider's usage — a ``5h`` line plus a ``weekly`` line when available; an
-unrecognized model leaves the reply unchanged.
+unrecognized model leaves the reply unchanged. User-facing labels are localized
+without changing provider names or normalized usage data.
 
 Registers exactly two synchronous hooks plus one in-session slash command:
 
@@ -16,11 +17,6 @@ Registers exactly two synchronous hooks plus one in-session slash command:
 
 Both hook handlers are synchronous on purpose: Hermes consumes hook return
 values directly and does not await coroutine results.
-
-Footer usage snapshots are cached briefly so normal replies do not make one
-provider usage request per message. Auto reset remains intentionally uncached:
-its pre-consume and post-consume verification reads stay live, and a successful
-reset immediately replaces the cached footer snapshot.
 
 Auto reset is optional and disabled by default. The preflight hook performs no
 network work while disabled; when enabled, the footer passes its already-fetched
@@ -37,7 +33,7 @@ import logging
 import sys
 import unicodedata
 
-from .. import autoreset_audit
+from .. import autoreset_audit, i18n
 from ..autoreset import AutoResetStateStore, maybe_autoreset
 from ..usage import format_summary, get_usage_for_model
 from ..usage_cache import UsageCache
@@ -46,9 +42,10 @@ from ..usage_cache import UsageCache
 # the footer can skip the locked notice-store reads entirely for these.
 _NO_NOTICE_STATUSES = frozenset({"disabled", "not_codex", "invalid_config"})
 
-_USAGEHOOK_USAGE = "Usage: /usagehook history [N]"
-_USAGEHOOK_UNAVAILABLE = "Codex auto-reset history is unavailable."
-_USAGEHOOK_EMPTY = "No Codex auto-reset history yet."
+# Preserve the historical English constants for callers/tests that import them.
+_USAGEHOOK_USAGE = i18n.tr("usagehook_usage", "en")
+_USAGEHOOK_UNAVAILABLE = i18n.tr("history_unavailable", "en")
+_USAGEHOOK_EMPTY = i18n.tr("history_empty", "en")
 _HISTORY_DEFAULT_COUNT = 5
 _HISTORY_MAX_COUNT = 100
 
@@ -136,7 +133,8 @@ def _format_status(value: object) -> str:
     return "?"
 
 
-def _render_event_line(event: dict) -> str:
+def _render_event_line(event: dict, language: str | None = None) -> str:
+    resolved = language or i18n.resolve_language()
     moment = autoreset_audit.parse_rfc3339(event.get("observed_at"))
     # read_events only yields events whose observed_at parses, so moment is set;
     # the guard keeps the renderer total for the type checker and defense in depth.
@@ -148,8 +146,8 @@ def _render_event_line(event: dict) -> str:
     credits_after = _format_snapshot(event.get("credits_after"))
     return (
         f"{timestamp} | {status} | "
-        f"weekly {weekly_before}% → {weekly_after}% | "
-        f"credits {credits_before} → {credits_after}"
+        f"{i18n.tr('history_weekly', resolved)} {weekly_before}% → {weekly_after}% | "
+        f"{i18n.tr('history_credits', resolved)} {credits_before} → {credits_after}"
     )
 
 
@@ -175,30 +173,31 @@ def _parse_history_count(tokens: list[str]) -> int | None:
 
 
 def usagehook_command(args: str = "", **_kwargs) -> str:
-    """Answer the in-session ``/usagehook history [N]`` query.
+    """Answer the localized in-session ``/usagehook history [N]`` query.
 
     Reads the append-only history file lock-free and renders the newest N events
-    in append order. Any malformed argument yields the usage message and any
-    internal failure degrades to a static unavailable message. ``**_kwargs``
-    absorbs any extra keyword arguments the host's command dispatch may pass so
-    an unexpected call convention degrades gracefully instead of raising a
-    ``TypeError`` outside the guarded body.
+    in append order. Any malformed argument yields the localized usage message
+    and any internal failure degrades to a localized unavailable message.
+    ``**_kwargs`` absorbs extra keyword arguments from host command dispatch.
     """
+    language = i18n.resolve_language()
     try:
         count = _parse_history_count(args.split() if args else [])
         if count is None:
-            return _USAGEHOOK_USAGE
+            return i18n.tr("usagehook_usage", language)
         # Read and write both resolve through the one profile-safe resolver, so
         # the default resolution here lands on the same home the coordinator
         # wrote to; no injected store home is needed to force agreement.
         events = autoreset_audit.read_events()
         if not events:
-            return _USAGEHOOK_EMPTY
+            return i18n.tr("history_empty", language)
         selected = events[-count:]
-        header = f"Codex auto-reset history (last {len(selected)})"
-        return "\n".join([header, *(_render_event_line(e) for e in selected)])
+        header = i18n.tr("history_header", language, count=len(selected))
+        return "\n".join(
+            [header, *(_render_event_line(e, language) for e in selected)]
+        )
     except Exception:  # noqa: BLE001 - never surface an exception to the host
-        return _USAGEHOOK_UNAVAILABLE
+        return i18n.tr("history_unavailable", language)
 
 
 def codex_autoreset_preflight(**kwargs) -> None:
@@ -232,7 +231,7 @@ def _usage_cache_key(model: object) -> str:
 
 
 def append_usage_footer(response_text: str, **kwargs) -> str | None:
-    """Append usage, preserve silence markers, or return None for no change.
+    """Append localized usage, preserve silence markers, or return None.
 
     Detects the provider from the current reply's ``model`` and fetches that
     provider's usage, rendering its ``5h`` and ``weekly`` windows. Footer reads
@@ -250,6 +249,7 @@ def append_usage_footer(response_text: str, **kwargs) -> str | None:
     try:
         model = kwargs.get("model")
         session_id = kwargs.get("session_id") or ""
+        language = i18n.resolve_language()
         cache_key = _usage_cache_key(model)
         usage = _usage_cache.get(cache_key, lambda: get_usage_for_model(model))
         if usage is None:
@@ -277,9 +277,10 @@ def append_usage_footer(response_text: str, **kwargs) -> str | None:
                 notice = reset_result.message
         except Exception as exc:  # noqa: BLE001 - preserve normal footer behavior
             print(f"[hermes-usage-hook] auto reset skipped: {exc}", file=sys.stderr)
-        footer = format_summary(usage)
-        if notice:
-            footer = f"{footer}\n{notice}"
+        footer = format_summary(usage, language=language)
+        localized_notice = i18n.localize_autoreset_notice(notice, language)
+        if localized_notice:
+            footer = f"{footer}\n{localized_notice}"
     except Exception as exc:  # noqa: BLE001 - never break the reply
         print(f"[hermes-usage-hook] skipped: {exc}", file=sys.stderr)
         return None

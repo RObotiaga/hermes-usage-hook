@@ -11,12 +11,13 @@ shared normalized usage structure
 ``get_usage_for_model`` returns the first matching provider's usage, or ``None``
 when no provider matches. ``format_summary`` renders that structure into a
 provider-labeled footer: one line for the ``5h`` window and, when present, a
-second line for the ``weekly`` window, with reset times produced by the shared
-``_format_duration`` formatter.
+second line for the ``weekly`` window, with localized reset times produced by
+the shared ``_format_duration`` formatter.
 """
 
 from __future__ import annotations
 
+from . import i18n
 from .providers import codex_usage, minimax_usage
 
 # Model-name prefixes that identify Codex even without the literal "codex".
@@ -72,70 +73,76 @@ _MINUTES_PER_HOUR = 60
 _MINUTES_PER_DAY = 60 * 24
 
 
-def _format_duration(minutes: int) -> str:
-    """Render a whole-minute count as a compact human-readable duration.
+def _format_duration(minutes: int, language: str | None = None) -> str:
+    """Render a whole-minute count as a compact localized duration.
 
-    Shared by every window so reset times format identically:
-    ``<60`` -> ``<m>m`` (``0`` -> ``0m``), ``60..<1440`` -> ``<h>h<m>m``,
-    ``>=1440`` -> ``<d>d<h>h`` (the hours segment is dropped when zero).
+    Shared by every window so reset times format identically. English remains
+    backward-compatible: ``<60`` -> ``<m>m``, ``60..<1440`` -> ``<h>h<m>m``,
+    and ``>=1440`` -> ``<d>d<h>h`` with a zero residual-hour segment omitted.
     """
-    if minutes < _MINUTES_PER_HOUR:
-        return f"{minutes}m"
-    if minutes < _MINUTES_PER_DAY:
-        hours, mins = divmod(minutes, _MINUTES_PER_HOUR)
-        return f"{hours}h{mins}m"
-    days, remainder = divmod(minutes, _MINUTES_PER_DAY)
-    hours = remainder // _MINUTES_PER_HOUR
-    return f"{days}d{hours}h" if hours else f"{days}d"
+    resolved = language or i18n.resolve_language()
+    return i18n.format_duration(minutes, resolved)
 
 
-def _format_window(provider: str | None, label: str, window: dict) -> str:
-    """Render one ``<provider> <label> | used X%, left Y%`` line.
-
-    Appends ` (resets in <duration>)` via the shared duration formatter when the
-    window carries a ``reset_in_min``; omits the clause when it is absent.
-    """
+def _format_window(
+    provider: str | None,
+    label_key: str,
+    window: dict,
+    *,
+    language: str,
+) -> str:
+    """Render one localized provider/window usage line."""
     reset_in_min = window.get("reset_in_min")
-    reset_clause = (
-        f" (resets in {_format_duration(reset_in_min)})"
-        if reset_in_min is not None
-        else ""
-    )
+    reset_clause = ""
+    if reset_in_min is not None:
+        duration = _format_duration(reset_in_min, language)
+        reset_clause = f" ({i18n.tr('resets_in', language, duration=duration)})"
+    label = i18n.tr(label_key, language)
     return (
-        f"{provider} {label} | used {window.get('used_percent')}%, "
-        f"left {window.get('remaining_percent')}%{reset_clause}"
+        f"{provider} {label} | {i18n.tr('used', language)} "
+        f"{window.get('used_percent')}%, {i18n.tr('left', language)} "
+        f"{window.get('remaining_percent')}%{reset_clause}"
     )
 
 
-def format_summary(usage: dict) -> str:
-    """Build a provider-labeled, multi-line summary, one line per window.
+def format_summary(usage: dict, language: str | None = None) -> str:
+    """Build a localized provider-labeled, multi-line summary.
 
     Consumes only the normalized structure. The ``5h`` window renders first; a
     ``weekly`` window, when present, renders as a second line joined by a
     newline. If the provider omits ``5h`` but still returns ``weekly``, the
     weekly window is rendered as the available fallback. Reset times use the
-    shared :func:`_format_duration` formatter. ``| plan <plan_type>`` is
-    appended to the first rendered line when a plan is present.
+    shared :func:`_format_duration` formatter. The plan and reset-credit labels
+    are localized while provider and plan names remain unchanged.
     """
+    resolved = language or i18n.resolve_language()
     provider = usage.get("provider")
     windows = usage.get("windows", {})
     lines = []
 
     window_5h = windows.get("5h", {})
     if window_5h:
-        lines.append(_format_window(provider, "5h", window_5h))
+        lines.append(
+            _format_window(provider, "window_5h", window_5h, language=resolved)
+        )
 
     window_weekly = windows.get("weekly", {})
     if window_weekly:
-        lines.append(_format_window(provider, "weekly", window_weekly))
+        lines.append(
+            _format_window(
+                provider, "window_weekly", window_weekly, language=resolved
+            )
+        )
 
     if not lines:
-        return f"{provider} usage: windows unavailable"
+        return f"{provider} {i18n.tr('usage_unavailable', resolved)}"
 
     plan_type = usage.get("plan_type")
     if plan_type:
-        lines[0] += f" | plan {plan_type}"
+        lines[0] += f" | {i18n.tr('plan', resolved)} {plan_type}"
     reset_credits_available = usage.get("reset_credits_available")
     if reset_credits_available is not None:
-        lines[0] += f" | reset credits {reset_credits_available}"
+        lines[0] += (
+            f" | {i18n.tr('reset_credits', resolved)} {reset_credits_available}"
+        )
     return "\n".join(lines)

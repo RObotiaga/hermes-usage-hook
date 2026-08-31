@@ -41,7 +41,20 @@ Without a token the MiniMax fetch is skipped.
 Neither provider's credentials belong in the plugin config — keep them in the
 stores above.
 
-## 4. Codex auto reset is disabled by default
+## 4. Choose a language (optional)
+
+English is the default. To switch all user-facing footer and history text to
+Russian:
+
+```bash
+hermes config set plugins.entries.hermes-usage-hook.language ru
+```
+
+Supported values: `en`, `ru`, `de`, `es`, `fr`, `pt-BR`, `zh-CN`, `zh-TW`,
+`ja`, `ko`, or `auto`. The `auto` mode follows `LC_ALL`, `LC_MESSAGES`, then
+`LANG`. `HERMES_USAGE_HOOK_LANGUAGE` overrides the config value.
+
+## 5. Codex auto reset is disabled by default
 
 Auto reset stays off unless you turn it on. When enabled, the plugin can
 autonomously consume one Codex reset credit once the weekly remaining percentage
